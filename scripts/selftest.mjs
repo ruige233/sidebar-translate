@@ -114,6 +114,28 @@ try {
   const swt = tt.targetInfos.find((x) => x.url.startsWith(`chrome-extension://${EXT_ID}/`));
   check(!!swt, 'service worker 在运行', swt ? swt.url.replace(`chrome-extension://${EXT_ID}/`, '') : '');
 
+  // 4) 侧栏已经开着时收到"右键菜单/气泡"送来的文本：必须实时刷新，而不是等下次打开
+  //    模拟 background 的两条通道：先写 storage，再推一条 fill 消息
+  const SEL = 'The quick brown fox jumps over the lazy dog.';
+  const swi = tt.targetInfos.find((x) => x.type === 'service_worker' && x.url.startsWith(`chrome-extension://${EXT_ID}/`));
+  let live = { src: '', dst: '', meta: '', push: '' };
+  if (swi) {
+    const { sessionId: sws } = await send('Target.attachToTarget', { targetId: swi.targetId, flatten: true });
+    await send('Runtime.enable', {}, sws);
+    await ev(sp, 'document.getElementById("src").value="__stale__"; 1');
+    live.push = String(await ev(sws, `(()=>{const t=${JSON.stringify(SEL)};return chrome.storage.local.set({pendingText:t}).then(()=>chrome.runtime.sendMessage({type:"fill",text:t})).then(()=>"OK").catch(e=>"ERR "+e.message)})()`));
+    await new Promise((r) => setTimeout(r, 900));
+    live.src = await ev(sp, 'document.getElementById("src").value');
+    live.dst = await waitFor(async () => {
+      const txt = await ev(sp, 'document.getElementById("dst").textContent.trim()');
+      return txt && !txt.includes('翻译中') ? txt : '';
+    }, 40000, '实时刷新译文').catch(() => '');
+    live.meta = await ev(sp, 'document.getElementById("meta").textContent');
+    console.log('      push:', live.push, '| src:', live.src.slice(0, 40), '| meta:', live.meta);
+  }
+  check(live.src.includes('quick brown fox'), '侧栏已开着时收到推送即刻替换原文', live.src.slice(0, 46));
+  check(/[\u4e00-\u9fa5]/.test(live.dst), '实时刷新后自动翻译出中文', live.dst.slice(0, 46));
+
   // 4) Google 引擎（出口可能被挡，失败也要有清晰报错）
   await ev(sp, 'document.getElementById("engine").value="google"; 1');
   await ev(sp, 'document.getElementById("src").value="Hello world"; 1');

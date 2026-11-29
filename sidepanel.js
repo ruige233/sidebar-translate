@@ -142,12 +142,38 @@ async function main() {
   connect();
   loadHistory();
 
+  // 外部入口（右键菜单 / 划词气泡）送来的文本：
+  // 打开侧栏时读一次 storage 只是兜底；侧栏已经开着时必须靠监听实时灌进来，
+  // 否则要「关掉侧栏再打开」才会刷新（旧行为就是只在启动时读一次）。
+  let lastIn = { t: '', at: 0 };
+  async function applyIncoming(text) {
+    const t = String(text || '').trim();
+    if (!t) return;
+    // 两条通道（消息 + storage 变更）可能重复送达同一条，2 秒内同文只译一次
+    if (t === lastIn.t && Date.now() - lastIn.at < 2000) return;
+    lastIn = { t, at: Date.now() };
+    $('src').value = t;
+    try { $('src').scrollTop = 0; $('src').focus({ preventScroll: true }); } catch {}
+    await translate();
+  }
+
   const { pendingText } = await chrome.storage.local.get('pendingText');
   if (pendingText) {
     await chrome.storage.local.remove('pendingText');
-    $('src').value = pendingText;
-    translate();
+    applyIncoming(pendingText);
   }
+
+  chrome.runtime.onMessage.addListener((m, _sender, sendResponse) => {
+    if (m?.type === 'fill') { applyIncoming(m.text); sendResponse({ ok: true }); }
+  });
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local' || !changes.pendingText) return;
+    const t = changes.pendingText.newValue;
+    if (!t) return;
+    chrome.storage.local.remove('pendingText');
+    applyIncoming(t);
+  });
 
   $('btn-translate').onclick = translate;
   $('src').addEventListener('keydown', (e) => {

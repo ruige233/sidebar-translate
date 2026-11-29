@@ -46,10 +46,19 @@ chrome.commands?.onCommand.addListener(async (cmd) => {
   try { await chrome.sidePanel.open({ windowId: tab.windowId }); } catch (e) { console.warn(e); }
 });
 
+/* 侧栏已经开着时，光写 storage 不会触发刷新（侧栏只在打开时读一次），
+ * 所以这里再推一条消息过去；侧栏没开时推送会失败，storage 那条就是兜底。 */
+async function pushToPanel(text) {
+  if (!text) return;
+  try { await chrome.runtime.sendMessage({ type: 'fill', text }); } catch {}
+}
+
 chrome.contextMenus?.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId !== 'tx-selection' || !info.selectionText) return;
-  await chrome.storage.local.set({ pendingText: info.selectionText.slice(0, 6000) });
+  const text = info.selectionText.slice(0, 6000);
+  await chrome.storage.local.set({ pendingText: text });
   try { await chrome.sidePanel.open({ windowId: tab.windowId }); } catch (e) { console.warn(e); }
+  await pushToPanel(text);
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -60,6 +69,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type === 'openPanel') {
     const wid = sender?.tab?.windowId;
     if (wid != null) chrome.sidePanel.open({ windowId: wid }).catch(() => {});
+    // 气泡/划词这条路径同样处理：已经开着的侧栏要立刻刷新
+    chrome.storage.local.get('pendingText').then(({ pendingText }) => pushToPanel(pendingText)).catch(() => {});
     sendResponse({ ok: true });
   }
 });
