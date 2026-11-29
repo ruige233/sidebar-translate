@@ -14,6 +14,17 @@ let seq = 0;
 let curReq = null;
 let lastResult = '';
 
+// 告诉 background "这个侧栏活着"，它据此判断是否需要 open() / 退回独立窗口
+function connectPanelPort() {
+  try {
+    const port = chrome.runtime.connect({ name: 'panel' });
+    port.onDisconnect.addListener(() => setTimeout(connectPanelPort, 1000));
+  } catch {
+    setTimeout(connectPanelPort, 1000);
+  }
+}
+connectPanelPort();
+
 function connect() {
   port = chrome.runtime.connect({ name: 'tx' });
   port.onMessage.addListener((m) => {
@@ -157,10 +168,17 @@ async function main() {
     await translate();
   }
 
+  // 独立窗口退路会把文本放在 hash 里（#t=...），比 storage 更不容易被别的页面先消费掉
+  const hashText = (() => {
+    const m = location.hash.match(/[#&]t=([^&]*)/);
+    if (!m) return '';
+    try { return decodeURIComponent(m[1]); } catch { return ''; }
+  })();
   const { pendingText } = await chrome.storage.local.get('pendingText');
-  if (pendingText) {
-    await chrome.storage.local.remove('pendingText');
-    applyIncoming(pendingText);
+  const initial = pendingText || hashText;
+  if (initial) {
+    if (pendingText) await chrome.storage.local.remove('pendingText');
+    applyIncoming(initial);
   }
 
   chrome.runtime.onMessage.addListener((m, _sender, sendResponse) => {

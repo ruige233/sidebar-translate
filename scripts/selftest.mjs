@@ -136,6 +136,40 @@ try {
   check(live.src.includes('quick brown fox'), '侧栏已开着时收到推送即刻替换原文', live.src.slice(0, 46));
   check(/[\u4e00-\u9fa5]/.test(live.dst), '实时刷新后自动翻译出中文', live.dst.slice(0, 46));
 
+  // 4b) 侧栏"该不该打开"的判定链：手势顺序（源码级）+ 心跳（运行时）+ 独立窗口退路
+  const bgSrc = await (await import('node:fs/promises')).readFile(new URL('../background.js', import.meta.url), 'utf8');
+  const menuBlk = bgSrc.slice(bgSrc.indexOf('chrome.contextMenus?.onClicked'), bgSrc.indexOf('chrome.runtime.onMessage.addListener'));
+  check(!/onClicked\.addListener\(async/.test(menuBlk) && menuBlk.includes('deliverToPanel('),
+    '右键菜单处理不 await 任何东西（否则用户手势失效、侧栏不弹）');
+  const dBlk = bgSrc.slice(bgSrc.indexOf('function deliverToPanel'), bgSrc.indexOf('chrome.commands?.onCommand'));
+  check(/setTimeout\(\(\) => \{\s*if \(!panelOpen\(\)\) popupFallback/.test(dBlk), 'open() 之后用侧栏心跳复核，没连上就退回独立窗口');
+  const firstAwait = dBlk.indexOf('await');
+  check(dBlk.includes('chrome.sidePanel.open(') && (firstAwait === -1 || dBlk.indexOf('chrome.sidePanel.open(') < firstAwait),
+    'deliverToPanel 里先同步 open() 再落盘/推送');
+  if (swi) {
+    const { sessionId: sws2 } = await send('Target.attachToTarget', { targetId: swi.targetId, flatten: true });
+    await send('Runtime.enable', {}, sws2);
+    check((await ev(sws2, 'panelOpen()')) === true, '侧栏心跳端口已连上（background 知道侧栏开着）');
+    const before = (await send('Target.getTargets')).targetInfos.map((x) => x.targetId);
+    const fb = String(await ev(sws2, `popupFallback('Good morning, good luck today.', undefined).then(()=>'OK').catch(e=>'ERR '+e.message)`));
+    await new Promise((r) => setTimeout(r, 1500));
+    const pop = (await send('Target.getTargets')).targetInfos.find(
+      (x) => !before.includes(x.targetId) && x.url.includes('/sidepanel.html'),
+    );
+    check(!!pop && fb === 'OK', '侧栏弹不出来时退回独立窗口', pop ? pop.url.split('/').pop() : fb);
+    if (pop) {
+      const { sessionId: ps } = await send('Target.attachToTarget', { targetId: pop.targetId, flatten: true });
+      await send('Runtime.enable', {}, ps);
+      const pout = await waitFor(async () => {
+        const txt = await ev(ps, 'document.getElementById("dst").textContent.trim()');
+        return txt && !txt.includes('翻译中') ? txt : '';
+      }, 40000, '独立窗口译文').catch(() => '');
+      const psrc = await ev(ps, 'document.getElementById("src").value');
+      check(psrc.includes('Good morning') && /[\u4e00-\u9fa5]/.test(pout), '独立窗口带原文并自动译出中文', pout.slice(0, 46));
+      await send('Target.closeTarget', { targetId: pop.targetId }).catch(() => {});
+    }
+  }
+
   // 4) Google 引擎（出口可能被挡，失败也要有清晰报错）
   await ev(sp, 'document.getElementById("engine").value="google"; 1');
   await ev(sp, 'document.getElementById("src").value="Hello world"; 1');

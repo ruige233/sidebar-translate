@@ -40,25 +40,91 @@ if (chrome.sidePanel?.setPanelBehavior) {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 }
 
-chrome.commands?.onCommand.addListener(async (cmd) => {
-  if (cmd !== 'open-sidepanel') return;
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  try { await chrome.sidePanel.open({ windowId: tab.windowId }); } catch (e) { console.warn(e); }
+/* ---------------- 侧栏的打开与投递 ----------------
+ * Chrome 的硬规矩：sidePanel.open() 必须落在"用户手势所在的同一个任务"里。
+ * 只要在它前面 await 任何东西（哪怕是 storage.set），手势就被判定失效，
+ * open() 静默 reject —— 现象就是"侧栏关着时点右键菜单没反应"。
+ * 所以这里的顺序是：先同步 open()，再落盘/推送；打不开就退回同页面的独立窗口。
+ */
+
+const panelPorts = new Set(); // sidepanel.html 连过来的长连，用来判断侧栏是否已经开着
+
+chrome.runtime.onConnect?.addListener((port) => {
+  if (port.name !== 'panel') return;
+  panelPorts.add(port);
+  port.onDisconnect.addListener(() => panelPorts.delete(port));
 });
 
+const panelOpen = () => panelPorts.size > 0;
+
 /* 侧栏已经开着时，光写 storage 不会触发刷新（侧栏只在打开时读一次），
- * 所以这里再推一条消息过去；侧栏没开时推送会失败，storage 那条就是兜底。 */
-async function pushToPanel(text) {
-  if (!text) return;
-  try { await chrome.runtime.sendMessage({ type: 'fill', text }); } catch {}
+ * 所以再推一条消息过去；刚 open() 时文档还在加载，所以要重试。 */
+async function pushToPanel(text, tries = 6) {
+  if (!text) return false;
+  for (let i = 0; i < tries; i++) {
+    try {
+      const r = await chrome.runtime.sendMessage({ type: 'fill', text });
+      if (r?.ok) return true;
+    } catch {}
+    await new Promise((res) => setTimeout(res, 200));
+  }
+  return false;
 }
 
-chrome.contextMenus?.onClicked.addListener(async (info, tab) => {
+/* 打不开侧栏时的退路：把同一个 sidepanel.html 开成贴右侧的独立窗口，
+ * 功能完全一致（它本来就是个普通扩展页面）。 */
+async function popupFallback(text, winId) {
+  if (text) await chrome.storage.local.set({ pendingText: text }).catch(() => {});
+  let left, top;
+  try {
+    const w = await chrome.windows.get(winId ?? chrome.windows.WINDOW_ID_CURRENT);
+    left = Math.max(0, Math.round(w.left + w.width - 440));
+    top = Math.round(w.top + 60);
+  } catch {}
+  await chrome.windows
+    .create({ url: chrome.runtime.getURL('sidepanel.html') + (text ? '#t=' + encodeURIComponent(text) : ''), type: 'popup', width: 420, height: 780, left, top, focused: true })
+    .catch(() => {});
+}
+
+/* 统一入口：text 已就绪，先把侧栏弄出来（需要时），再把文本送进去。 */
+function deliverToPanel(text, winId) {
+  if (text) chrome.storage.local.set({ pendingText: text }).catch(() => {});
+  if (!panelOpen()) {
+    let p;
+    try {
+      p = winId != null ? chrome.sidePanel.open({ windowId: winId }) : Promise.reject(new Error('no windowId'));
+    } catch (e) {
+      p = Promise.reject(e);
+    }
+    p.then(() => {
+      // open() resolve 了也可能没真弹出来（Chrome 侧栏的已知毛病）：
+      // 等侧栏心跳，一个都没连上就退回独立窗口，保证"点了有反应"。
+      setTimeout(() => {
+        if (!panelOpen()) popupFallback(text, winId);
+      }, 1500);
+    }).catch((e) => {
+      console.warn('sidePanel.open failed:', e?.message || e);
+      popupFallback(text, winId);
+    });
+  }
+  pushToPanel(text);
+}
+
+chrome.commands?.onCommand.addListener((cmd) => {
+  if (cmd !== 'open-sidepanel') return;
+  // 同样是手势任务：先同步 open()，再查 tab
+  let p;
+  try { p = chrome.sidePanel.open({}); } catch (e) { p = Promise.reject(e); }
+  p.catch(async () => {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []);
+    popupFallback('', tab?.windowId);
+  });
+});
+
+chrome.contextMenus?.onClicked.addListener((info, tab) => {
   if (info.menuItemId !== 'tx-selection' || !info.selectionText) return;
-  const text = info.selectionText.slice(0, 6000);
-  await chrome.storage.local.set({ pendingText: text });
-  try { await chrome.sidePanel.open({ windowId: tab.windowId }); } catch (e) { console.warn(e); }
-  await pushToPanel(text);
+  // 注意：这里不 await 任何东西再调 open()，否则用户手势失效（见本节开头）
+  deliverToPanel(info.selectionText.slice(0, 6000), tab?.windowId);
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -67,10 +133,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true; // 异步 sendResponse
   }
   if (msg?.type === 'openPanel') {
+    // 来自内容脚本/其它页面：这条路径本身没有可用的用户手势，
+    // 侧栏已经开着就只推送；没开着就退回独立窗口，避免"点了没反应"。
     const wid = sender?.tab?.windowId;
-    if (wid != null) chrome.sidePanel.open({ windowId: wid }).catch(() => {});
-    // 气泡/划词这条路径同样处理：已经开着的侧栏要立刻刷新
-    chrome.storage.local.get('pendingText').then(({ pendingText }) => pushToPanel(pendingText)).catch(() => {});
+    chrome.storage.local
+      .get('pendingText')
+      .then(({ pendingText }) => deliverToPanel(pendingText, wid))
+      .catch(() => {});
     sendResponse({ ok: true });
   }
 });
