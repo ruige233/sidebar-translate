@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>侧栏翻译</title>
+  <link rel="stylesheet" href="sidepanel.css" />
+</head>
+<body>
+  <header>
+    <div class="brand">译 <span>侧栏翻译</span></div>
+    <div class="tools">
+      <button id="btn-page" title="整页翻译当前标签页">整页</button>
+      <button id="btn-restore" title="恢复原文" hidden>还原</button>
+      <button id="btn-opt" title="设置">⚙</button>
+    </div>
+  </header>
+
+  <section class="bar">
+    <select id="engine" title="翻译引擎">
+      <option value="ai">AI（自定义接口）</option>
+      <option value="google">Google</option>
+      <option value="bing">Bing</option>
+      <option value="tencent">腾讯云</option>
+    </select>
+    <select id="from" title="源语言"><option value="auto">自动检测</option></select>
+    <button id="btn-swap" title="交换语言">⇄</button>
+    <select id="to" title="目标语言"></select>
+  </section>
+
+  <section class="io">
+    <textarea id="src" placeholder="输入或粘贴文本，⌘/Ctrl + Enter 翻译；也可以选中网页文字后点气泡。"></textarea>
+    <div class="row">
+      <span id="meta" class="meta"></span>
+      <button id="btn-clear" class="ghost">清空</button>
+      <button id="btn-translate" class="primary">翻译</button>
+    </div>
+  </section>
+
+  <section class="out">
+    <div class="out-head">
+      <span>译文</span>
+      <span class="out-actions">
+        <button id="btn-speak" class="ghost" title="朗读译文">🔊</button>
+        <button id="btn-copy" class="ghost" title="复制译文">复制</button>
+      </span>
+    </div>
+    <div id="dst" class="dst" aria-live="polite"><span class="ph">译文会出现在这里</span></div>
+    <div id="dict" class="dict"></div>
+  </section>
+
+  <section class="hist">
+    <div class="out-head"><span>历史</span><button id="btn-clear-hist" class="ghost">清空</button></div>
+    <div id="hist" class="hist-list"></div>
+  </section>
+
+  <script src="sidepanel.js"></script>
+</body>
+</html>

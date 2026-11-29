@@ -1,0 +1,58 @@
+{
+  "manifest_version": 3,
+  "name": "侧栏翻译 · Sidebar Translate",
+  "version": "1.2.0",
+  "description": "免费的侧栏翻译：OpenAI 兼容接口（模型自动获取）+ Google + Bing + 腾讯云四引擎，支持划词气泡、整页翻译、朗读与历史。",
+  "permissions": [
+    "storage",
+    "sidePanel",
+    "contextMenus",
+    "scripting",
+    "activeTab",
+    "tts",
+    "tabs"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "侧栏翻译（Alt+S）"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "commands": {
+    "open-sidepanel": {
+      "suggested_key": {
+        "default": "Alt+S"
+      },
+      "description": "打开/关闭侧栏翻译"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAty7aqSB4RIDzp4bxWa8a+J9c0V+TVbZ69eDzHyFpxZb8b8VOODtERcQGLSBPcbk3xLdGlc7Ocv0JPtx5w7SpFyJ/lTgPo03Ts8FTXajJUCWv3gAP4Y8D/lDDznCJcGmWFgLHMC5phkAUIGhNzyefUHvOG8o69rA3DkeIRs1lP+KtpJHxoIl7PuOLXyF+gGlERGwMPEz32psdXPj31+HaowraXXl5T39ffkxZnHsCGM7wgYBVznBfV3bCvM7B0JKUrQqvVVtEacwT0Zarg4fE0Q4HGuacaipCpLw9LbpSE2n8wq/GPX8ze8OkeYgsTt/rHn7cwXzUbByVz8XcDefM1QIDAQAB"
+}
