@@ -44,7 +44,6 @@
           <option value="ai">AI（自定义 OpenAI 兼容接口）</option>
           <option value="google">Google（translate.googleapis.com/gtx）</option>
           <option value="bing">Bing（网页版翻译）</option>
-          <option value="tencent">腾讯云机器翻译（TMT，国内直连）</option>
         </select>
       </div>
       <div>
@@ -88,30 +87,6 @@
     <input id="aiKey" type="password" placeholder="留空则不发送 Authorization" />
     <label for="aiPrompt">附加提示词（可选）</label>
     <textarea id="aiPrompt" rows="3" placeholder="例如：术语表——token 一律译为「令牌」；保持 Markdown 结构。"></textarea>
-  </fieldset>
-
-  <fieldset>
-    <legend>腾讯云机器翻译（TMT）</legend>
-    <label for="txSecretId">SecretId</label>
-    <input id="txSecretId" type="text" placeholder="AKID..." autocomplete="off" spellcheck="false" />
-    <label for="txSecretKey">SecretKey</label>
-    <input id="txSecretKey" type="password" placeholder="只在本地保存，用于本地计算 TC3 签名" autocomplete="off" />
-    <div class="hint">
-      控制台 → 访问管理 → API 密钥管理 取 SecretId/SecretKey；账号需已开通「机器翻译 TMT」。
-      <b>文本翻译没有免费额度</b>：58 元/百万字符（月用量 ≥100 万字符降为 50），且开通后<b>后付费默认关闭</b>
-      —— 必须先买资源包或去控制台开启后付费，否则调用直接失败。默认限频 5 次/秒（已内置排队）。
-      建议用子账号 + 只授 <code>QcloudTMTFullAccess</code>，不要用主账号密钥。
-    </div>
-    <div class="row">
-      <div>
-        <label for="txRegion">地域 Region</label>
-        <input id="txRegion" type="text" placeholder="ap-guangzhou" />
-      </div>
-      <div>
-        <label for="txProjectId">项目 ID（可选）</label>
-        <input id="txProjectId" type="text" placeholder="0" />
-      </div>
-    </div>
   </fieldset>
 
   <fieldset>

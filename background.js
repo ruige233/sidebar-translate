@@ -1,5 +1,5 @@
 /* Sidebar Translate — background service worker
- * 引擎: ai(自定义 OpenAI 兼容) / google(at→gtx) / bing / tencent(腾讯云 TMT v3)
+ * 引擎: ai(自定义 OpenAI 兼容) / google(at→gtx, 双重失败降级 Bing) / bing / gweb(Google 网页版)
  * 所有网络请求集中在这里做，内容脚本与侧栏只走 port 通信（避免 CORS）。
  */
 
@@ -12,10 +12,6 @@ const DEFAULTS = {
   aiModel: 'DeepSeek-V4.1-Flash',
   showBubble: true,
   autoPageLang: '',
-  txSecretId: '',
-  txSecretKey: '',
-  txRegion: 'ap-guangzhou',
-  txProjectId: 0,
 };
 
 const LANGS = {
@@ -160,153 +156,6 @@ async function bingTranslate({ text, to }) {
   return { text: j[0].translations?.[0]?.text || '', detected: j[0].detectedLanguage?.language, engine: 'bing' };
 }
 
-/* ---------------- 腾讯云机器翻译 TMT（API v3 / TC3-HMAC-SHA256） ---------------- */
-
-const TMT_HOST = 'tmt.tencentcloudapi.com';
-const TMT_SERVICE = 'tmt';
-const TMT_VERSION = '2018-03-21';
-const TMT_MAX_CHARS = 1800; // 官方单次上限 2000 字符，留余量
-
-// 侧栏语言码 → TMT 语言码（TMT 用 jp/kr，繁体是 zh-TW）
-function txLang(code) {
-  const m = {
-    'zh-CN': 'zh', 'zh-TW': 'zh-TW', en: 'en', ja: 'jp', ko: 'kr',
-    fr: 'fr', de: 'de', es: 'es', ru: 'ru', pt: 'pt', it: 'it',
-    ar: 'ar', th: 'th', vi: 'vi', id: 'id', ms: 'ms', tr: 'tr', hi: 'hi',
-  };
-  return m[code] || code || 'zh';
-}
-
-const _enc = new TextEncoder();
-const _hex = (b) => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, '0')).join('');
-const _sha256Hex = async (str) => _hex(await crypto.subtle.digest('SHA-256', _enc.encode(str)));
-async function _hmac(keyBytes, str) {
-  const k = await crypto.subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  return new Uint8Array(await crypto.subtle.sign('HMAC', k, _enc.encode(str)));
-}
-
-// TMT 默认 5 次/秒：串行排队，每次至少间隔 240ms
-let _tmtQueue = Promise.resolve();
-function tmtThrottle(fn) {
-  const run = _tmtQueue.then(async () => {
-    const t0 = Date.now();
-    try { return await fn(); }
-    finally {
-      const rest = 240 - (Date.now() - t0);
-      if (rest > 0) await new Promise((r) => setTimeout(r, rest));
-    }
-  });
-  _tmtQueue = run.catch(() => {});
-  return run;
-}
-
-function txErrHint(code) {
-  if (/SignatureFailure|AuthFailure|InvalidCredential/.test(code)) return '检查 SecretId/SecretKey 是否正确、是否已开通机器翻译 TMT';
-  if (/NoFreeAmount|InsufficientBalance|ResourceInsufficient|ResourceUnavailable/.test(code))
-    return '腾讯云没有免费额度且后付费默认关闭：去控制台买资源包或开启后付费';
-  if (/LimitExceeded|RequestLimitExceeded/.test(code)) return '触发限频（TMT 默认 5 次/秒），稍后重试';
-  if (/UnsupportedOperation/.test(code)) return '该语言或该文本不被支持（注意目标语言码与长度）';
-  if (/ResourceNotFound/.test(code)) return '未开通机器翻译服务，先在控制台开通';
-  if (/InvalidParameter/.test(code)) return '参数不合法（检查源/目标语言码）';
-  return '';
-}
-
-async function tmtCall(action, payload, cfg) {
-  const sid = String(cfg.txSecretId || '').trim();
-  const skey = String(cfg.txSecretKey || '').trim();
-  if (!sid || !skey) throw new Error('未配置腾讯云 SecretId / SecretKey（先去设置页填）');
-  const region = String(cfg.txRegion || 'ap-guangzhou').trim();
-
-  const ts = Math.floor(Date.now() / 1000);
-  const date = new Date(ts * 1000).toISOString().slice(0, 10);
-  const body = JSON.stringify(payload);
-  const ctype = 'application/json; charset=utf-8';
-  const signedHeaders = 'content-type;host';
-  const canonicalRequest = [
-    'POST', '/', '',
-    `content-type:${ctype}\nhost:${TMT_HOST}\n`,
-    signedHeaders,
-    await _sha256Hex(body),
-  ].join('\n');
-  const scope = `${date}/${TMT_SERVICE}/tc3_request`;
-  const stringToSign = ['TC3-HMAC-SHA256', String(ts), scope, await _sha256Hex(canonicalRequest)].join('\n');
-  const kDate = await _hmac(_enc.encode('TC3' + skey), date);
-  const kService = await _hmac(kDate, TMT_SERVICE);
-  const kSigning = await _hmac(kService, 'tc3_request');
-  const signature = _hex(await _hmac(kSigning, stringToSign));
-
-  const r = await fetch(`https://${TMT_HOST}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': ctype,
-      'X-TC-Action': action,
-      'X-TC-Version': TMT_VERSION,
-      'X-TC-Timestamp': String(ts),
-      'X-TC-Region': region,
-      Authorization: `TC3-HMAC-SHA256 Credential=${sid}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
-    },
-    body,
-  });
-  const j = await r.json().catch(() => null);
-  if (!j) throw new Error(`腾讯云返回 HTTP ${r.status}（非 JSON）`);
-  const resp = j.Response || {};
-  if (resp.Error) {
-    const code = resp.Error.Code || 'Unknown';
-    const hint = txErrHint(String(code));
-    throw new Error(`腾讯云 ${code}：${resp.Error.Message || ''}${hint ? ' → ' + hint : ''}`);
-  }
-  return resp;
-}
-
-// 超过单次上限就按句子边界切开，逐段译后拼回
-function splitForTmt(text) {
-  if (text.length <= TMT_MAX_CHARS) return [text];
-  const parts = [];
-  let buf = '';
-  for (const seg of text.split(/(?<=[。！？!?\.\n])/)) {
-    if ((buf + seg).length > TMT_MAX_CHARS && buf) { parts.push(buf); buf = ''; }
-    if (seg.length > TMT_MAX_CHARS) {
-      for (let i = 0; i < seg.length; i += TMT_MAX_CHARS) parts.push(seg.slice(i, i + TMT_MAX_CHARS));
-    } else buf += seg;
-  }
-  if (buf) parts.push(buf);
-  return parts;
-}
-
-async function tencentTranslate({ text, from, to, cfg }) {
-  const chunks = splitForTmt(text);
-  const out = [];
-  let detected = null;
-  for (const chunk of chunks) {
-    const payload = {
-      SourceText: chunk,
-      Source: from && from !== 'auto' ? txLang(from) : 'auto',
-      Target: txLang(to),
-      ProjectId: Number(cfg.txProjectId || 0),
-    };
-    const resp = await tmtThrottle(() => tmtCall('TextTranslate', payload, cfg));
-    if (resp.Source) detected = resp.Source;
-    out.push(resp.TargetText || '');
-  }
-  const joined = out.join('');
-  if (!joined.trim()) throw new Error('腾讯云返回空译文');
-  return {
-    text: joined,
-    detected: detected ? (detected === 'zh' ? 'zh-CN' : detected === 'jp' ? 'ja' : detected === 'kr' ? 'ko' : detected) : null,
-    engine: chunks.length > 1 ? `tencent(${chunks.length}段)` : 'tencent',
-  };
-}
-
-function aiSystemPrompt(cfg, to) {
-  const langName = LANGS[to] || to;
-  const extra = (cfg.aiPrompt || '').trim();
-  return [
-    `你是一名专业翻译。把用户给出的内容翻译成${langName}。`,
-    '规则：只输出译文本身，不要解释、不要加引号、不要复述原文；保留原文的分段、列表、代码块与术语；若原文是单个单词或短语，先给最贴切的译法，必要时在括号内补一个极简说明。',
-    extra ? `附加要求：${extra}` : '',
-  ].filter(Boolean).join('\n');
-}
-
 /* 拉取 OpenAI 兼容接口的模型列表（GET {base}/models） */
 function pickChatModels(ids) {
   const bad = /(embed|bge|rerank|whisper|tts|dall-?e|stable-diffusion|moderation|image-generation)/i;
@@ -337,7 +186,45 @@ async function listModels({ baseUrl, key } = {}) {
   }
 }
 
-async function aiTranslate({ text, to, cfg }, onDelta) {
+/* ---- AI 引擎 ----
+ * 有些自建/中转网关会**丢掉 system 消息**（实测本机 20002/20006/20007 都这样），
+ * 模型于是把原文当成"帮我润色/总结"的任务，回一段英文小标题 + 列表。
+ * 对策：指令同时写在 system 和 user 里（user 用 <<< >>> 包住原文），
+ * 并在返回后做一次"看起来没翻译"的检测，命中就升温重试一次。
+ */
+function aiSystemPrompt(cfg, to) {
+  const langName = LANGS[to] || to;
+  const extra = (cfg.aiPrompt || '').trim();
+  return [
+    `你是一名专业翻译。把用户给出的内容翻译成${langName}。`,
+    '规则：只输出译文本身，不要解释、不要加引号、不要复述原文；保留原文的分段、列表、代码块与术语；若原文是单个单词或短语，先给最贴切的译法，必要时在括号内补一个极简说明。',
+    extra ? `附加要求：${extra}` : '',
+  ].filter(Boolean).join('\n');
+}
+
+function aiUserContent(cfg, to, text) {
+  const langName = LANGS[to] || to;
+  const extra = (cfg.aiPrompt || '').trim();
+  const tail = extra ? `\n补充要求：${extra}` : '';
+  return `把 <<< 和 >>> 之间的内容翻译成${langName}。只输出译文本身：不要解释、不要总结、不要改写、不要加标题或列表、不要保留 <<< >>>。${tail}\n<<<\n${text}\n>>>`;
+}
+
+function cjkCount(t) {
+  return { cjk: (t.match(/[\u3400-\u9fff]/g) || []).length, latin: (t.match(/[A-Za-z]/g) || []).length };
+}
+
+// 判断"这段结果像不像真的翻译过"，只做保守判断，宁可漏报不误报
+function looksUntranslated(out, src, to) {
+  if (!out || !out.trim()) return true;
+  if (/^(here'?s|here is|below is|以下是|下面是|这是)[^\n]{0,40}(version|summary|rewrite|polished|cleaned|润色|整理|摘要|版本)/i.test(out.trim())) return true;
+  const o = cjkCount(out);
+  const s = cjkCount(src);
+  if (to && to.startsWith('zh')) return s.latin > 40 && o.cjk < Math.max(4, o.latin * 0.15);
+  if (to === 'en') return s.cjk > 10 && o.latin < s.cjk * 0.2;
+  return false;
+}
+
+async function aiOnce({ text, to, cfg, temperature, onDelta }) {
   const base = (cfg.aiBaseUrl || '').replace(/\/+$/, '');
   if (!base) throw new Error('未配置 AI 接口地址');
   const headers = { 'Content-Type': 'application/json' };
@@ -348,10 +235,10 @@ async function aiTranslate({ text, to, cfg }, onDelta) {
     body: JSON.stringify({
       model: cfg.aiModel,
       stream: true,
-      temperature: 0.2,
+      temperature,
       messages: [
         { role: 'system', content: aiSystemPrompt(cfg, to) },
-        { role: 'user', content: text },
+        { role: 'user', content: aiUserContent(cfg, to, text) },
       ],
     }),
   });
@@ -364,7 +251,7 @@ async function aiTranslate({ text, to, cfg }, onDelta) {
     const j = await r.json();
     const out = j.choices?.[0]?.message?.content || '';
     if (onDelta && out) onDelta(out);
-    return { text: out, engine: 'ai', detected: null };
+    return out;
   }
   const reader = r.body.getReader();
   const dec = new TextDecoder();
@@ -377,9 +264,9 @@ async function aiTranslate({ text, to, cfg }, onDelta) {
     const lines = buf.split('\n');
     buf = lines.pop();
     for (const line of lines) {
-      const s = line.trim();
-      if (!s.startsWith('data:')) continue;
-      const data = s.slice(5).trim();
+      const t = line.trim();
+      if (!t.startsWith('data:')) continue;
+      const data = t.slice(5).trim();
       if (!data || data === '[DONE]') continue;
       try {
         const j = JSON.parse(data);
@@ -388,8 +275,135 @@ async function aiTranslate({ text, to, cfg }, onDelta) {
       } catch {}
     }
   }
-  if (!full.trim()) throw new Error('AI 返回空内容');
-  return { text: full, engine: 'ai', detected: null };
+  return full;
+}
+
+const AI_STRICT_SYSTEM = '你是翻译引擎。用户消息里 <<< 与 >>> 之间是要翻译的原文。你的输出只能是译文，不能有任何其他文字、标题、列表符号或说明。';
+
+async function aiTranslate({ text, to, cfg }, onDelta) {
+  let out = await aiOnce({ text, to, cfg, temperature: 0.2, onDelta });
+  let engine = 'ai';
+  if (looksUntranslated(out, text, to)) {
+    // 网关可能丢了 system / 指令被忽略：重试一次，指令全塞进 user，温度 0，不流式显示
+    const strictCfg = { ...cfg, aiPrompt: '' };
+    const retry = await fetch(((cfg.aiBaseUrl || '').replace(/\/+$/, '')) + '/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(cfg.aiKey ? { Authorization: 'Bearer ' + cfg.aiKey } : {}) },
+      body: JSON.stringify({
+        model: cfg.aiModel,
+        stream: false,
+        temperature: 0,
+        messages: [
+          { role: 'system', content: AI_STRICT_SYSTEM },
+          { role: 'user', content: aiUserContent(strictCfg, to, text) },
+        ],
+      }),
+    }).then((r) => r.json()).then((j) => j.choices?.[0]?.message?.content || '').catch(() => '');
+    if (retry && !looksUntranslated(retry, text, to)) {
+      out = retry;
+      engine = 'ai（首次未按指令翻译，已重试）';
+    } else if (retry) {
+      out = retry;
+      engine = 'ai（接口可能忽略了指令，结果未必是译文）';
+    } else if (!out) {
+      throw new Error('AI 返回空内容');
+    }
+  }
+  if (!out.trim()) throw new Error('AI 返回空内容');
+  return { text: out.trim(), engine, detected: null };
+}
+
+/* ---------------- Google 网页版通道（绕开 client=at/gtx 的 429） ----------------
+ * 为什么这么做：translate.googleapis.com 的裸接口（client=at / gtx / dict-chrome-ex / webapp）
+ * 被 Google 的反滥用策略按出口 IP 拦（429 / 302 → /sorry）。但**网页版自己的通道不受影响**：
+ * 同一个出口 IP 下，裸接口 429，而 translate.google.com 页面能正常出译文。
+ * 页面带 x-frame-options: SAMEORIGIN，塞不进侧栏 iframe，所以这里直接照网页的做法打它的
+ * batchexecute RPC（rpcids=MkEWBc）——效果等同于"在网页上点翻译"，不需要渲染页面、不抢焦点。
+ *
+ * 实测（2026-11-29，出口走本机代理）：不带 f.sid 也能通；带 f.sid/bl 更稳，约 0.7–1.6s。
+ */
+const GWEB_RPC = 'https://translate.google.com/_/TranslateWebserverUi/data/batchexecute';
+const GWEB_PAGE = 'https://translate.google.com/';
+let _gwebSession = null;
+
+async function gwebSession(force) {
+  if (!force && _gwebSession && Date.now() - _gwebSession.at < 30 * 60 * 1000) return _gwebSession;
+  let sid = '';
+  let bl = '';
+  try {
+    const r = await fetch(GWEB_PAGE, { credentials: 'omit' });
+    if (r.ok) {
+      const html = await r.text();
+      sid = (html.match(/"FdrFJe":"(-?\d+)"/) || [])[1] || '';
+      bl = (html.match(/"cfb2h":"([^"]+)"/) || [])[1] || '';
+    }
+  } catch {
+    // 页面取不到也继续尝试（实测不带 f.sid 同样可用）
+  }
+  _gwebSession = { sid, bl, at: Date.now() };
+  return _gwebSession;
+}
+
+// 从 batchexecute 回包里抠出译文：payload[1][0] 是段落数组，段落[5] 是句子数组，句子[0] 是译文
+function gwebParse(raw) {
+  const body = String(raw).replace(/^\)\]\}'\s*/, '');
+  for (const line of body.split('\n')) {
+    const t = line.trim();
+    if (!t.startsWith('[')) continue;
+    let arr;
+    try { arr = JSON.parse(t); } catch { continue; }
+    if (!Array.isArray(arr)) continue;
+    for (const item of arr) {
+      if (!Array.isArray(item) || item[0] !== 'wrb.fr' || item[1] !== 'MkEWBc') continue;
+      let p;
+      try { p = JSON.parse(item[2]); } catch { continue; }
+      const blocks = (p && p[1] && Array.isArray(p[1][0])) ? p[1][0] : [];
+      const paras = blocks
+        .map((blk) => (Array.isArray(blk?.[5]) ? blk[5].map((seg) => seg?.[0]).filter(Boolean).join('') : ''))
+        .filter(Boolean);
+      const detected = (p && typeof p[2] === 'string') ? p[2] : null;
+      if (paras.length) return { text: paras.join('\n'), detected };
+    }
+  }
+  return { text: '', detected: null };
+}
+
+async function gwebRpc({ text, from, to }) {
+  const { sid, bl } = await gwebSession();
+  const inner = JSON.stringify([[text, from || 'auto', to, true], [null]]);
+  const freq = JSON.stringify([[['MkEWBc', inner, null, 'generic']]]);
+  const qs = new URLSearchParams({
+    rpcids: 'MkEWBc', 'f.sid': sid, bl, hl: 'en',
+    'soc-tr': '1', 'soc-platform': '1', 'soc-device': '1', _reqid: '100001', rt: 'c',
+  });
+  const r = await fetch(GWEB_RPC + '?' + qs.toString(), {
+    method: 'POST',
+    credentials: 'omit',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+      Origin: 'https://translate.google.com',
+      Referer: 'https://translate.google.com/',
+    },
+    body: new URLSearchParams({ 'f.req': freq }).toString(),
+  });
+  if (!r.ok) {
+    const t = await r.text().catch(() => '');
+    const e = new Error(r.status === 429 ? 'Google 网页版通道也被限流了（429），稍后再试或用 AI 引擎' : `Google 网页版通道 HTTP ${r.status} ${t.slice(0, 80)}`);
+    e.status = r.status;
+    throw e;
+  }
+  return gwebParse(await r.text());
+}
+
+async function gwebTranslate({ text, from, to }) {
+  let out = await gwebRpc({ text, from, to });
+  if (!out.text) {
+    // 会话号过期/被换掉：换一份 f.sid 再试一次
+    _gwebSession = null;
+    out = await gwebRpc({ text, from, to });
+  }
+  if (!out.text) throw new Error('Google 网页版通道没返回译文（可能被临时限流，稍后再试或用 AI 引擎）');
+  return { text: out.text, engine: 'gweb（Google 网页版）', detected: out.detected };
 }
 
 async function dispatch(req, onDelta) {
@@ -399,6 +413,7 @@ async function dispatch(req, onDelta) {
   const engine = req.engine || cfg.engine;
   const text = String(req.text || '').trim();
   if (!text) throw new Error('没有要翻译的内容');
+  if (engine === 'gweb') return gwebTranslate({ text, from, to });
   if (engine === 'google') {
     try {
       return await googleTranslate({ text, from, to });
@@ -414,7 +429,6 @@ async function dispatch(req, onDelta) {
     }
   }
   if (engine === 'bing') return bingTranslate({ text, to });
-  if (engine === 'tencent') return tencentTranslate({ text, from, to, cfg });
   return aiTranslate({ text, to, cfg }, onDelta);
 }
 

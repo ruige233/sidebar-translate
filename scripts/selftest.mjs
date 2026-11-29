@@ -134,36 +134,20 @@ try {
   }, 40000, 'Bing 翻译').catch(() => '');
   check(!!bOut && !String(bOut).startsWith('翻译失败'), 'Bing 引擎翻译', String(bOut).slice(0, 70));
 
-  // 5b) 腾讯云引擎：用假密钥验证「浏览器内能到达 tmt 端点并读回结构化错误」
-  //     （CORS / host_permissions 是否放行，用 AuthFailure 回包即可证明）
-  await ev(sp, `chrome.storage.local.get('settings').then(s=>{
-    const st={...(s.settings||{}), engine:'tencent',
-      txSecretId:'AKIDfakefakefakefakefakefakefakefake', txSecretKey:'fakefakefake', txRegion:'ap-guangzhou'};
-    return chrome.storage.local.set({settings:st});
-  })`);
-  await ev(sp, 'document.getElementById("engine").value="tencent"; 1');
-  await ev(sp, 'document.getElementById("src").value="Hello"; 1');
+  // 5b) Google 网页版通道（走 translate.google.com 的 batchexecute RPC，绕开裸接口 429）
+  await ev(sp, 'document.getElementById("engine").value="gweb"; 1');
+  await ev(sp, 'document.getElementById("src").value="The quick brown fox jumps over the lazy dog."; 1');
   await ev(sp, 'document.getElementById("btn-translate").click(); 1');
-  const txErr = await waitFor(async () => {
-    const m = await ev(sp, '(document.querySelector("#dst .err")||{}).textContent||""');
-    return m && m.trim() ? m.trim() : '';
-  }, 40000, '腾讯云错误回包').catch(() => '');
-  check(/AuthFailure/.test(String(txErr)), '腾讯云端点在浏览器内可达（假密钥返回结构化错误）', String(txErr).slice(0, 80));
-  check(!/Failed to fetch|TypeError/.test(String(txErr)), '腾讯云请求未被 CORS 拦截', String(txErr).slice(0, 40));
-  const txReal = process.env.TMT_SECRET_ID
-    ? `chrome.storage.local.get('settings').then(s=>chrome.storage.local.set({settings:{...(s.settings||{}),engine:'tencent',txSecretId:${JSON.stringify(process.env.TMT_SECRET_ID)},txSecretKey:${JSON.stringify(process.env.TMT_SECRET_KEY || '')}}}))`
-    : null;
-  if (txReal) {
-    await ev(sp, txReal);
-    await ev(sp, 'document.getElementById("btn-translate").click(); 1');
-    const tOut = await waitFor(async () => {
-      const t = await ev(sp, 'document.getElementById("dst").textContent.trim()');
-      return t && !t.includes('翻译中') && !t.includes('翻译失败') ? t : '';
-    }, 40000, '腾讯云真实翻译').catch(() => '');
-    check(/[\u4e00-\u9fa5]/.test(String(tOut)), '腾讯云真实翻译', String(tOut).slice(0, 50));
-  } else {
-    console.log('SKIP  腾讯云真实翻译（未提供 TMT_SECRET_ID / TMT_SECRET_KEY）');
-  }
+  const gwOut = await waitFor(async () => {
+    const t = await ev(sp, 'document.getElementById("dst").textContent.trim()');
+    return t && !t.includes('翻译中') ? t : '';
+  }, 45000, 'Google 网页版翻译').catch(() => '');
+  const gwMeta = await ev(sp, 'document.getElementById("meta").textContent');
+  check(!/翻译失败/.test(String(gwOut)) && (String(gwOut).match(/[\u4e00-\u9fa5]/g) || []).length >= 4,
+    'Google 网页版通道出中文（裸接口 429 时仍可用）', String(gwOut).slice(0, 50));
+  if (/^检测/.test(String(gwMeta)) || /检测：/.test(String(gwMeta))) check(/gweb/.test(String(gwMeta)), '结果是网页版引擎标注', String(gwMeta));
+  check(await ev(sp, '!!document.getElementById("btn-gweb-win")'), '侧栏有「在窗口打开网页版」按钮');
+
   // 5c) 设置页：模型应从接口拉取后可选（不是手打）
   const { sessionId: op } = await openTarget(`chrome-extension://${EXT_ID}/options.html`);
   await new Promise((r) => setTimeout(r, 800));
@@ -184,7 +168,7 @@ try {
   check(!!modelPicked && !/获取失败/.test(modelHint), '自动选中可用模型', String(modelPicked));
 
   // 还原设置，避免假密钥/tencent 引擎影响后续整页翻译
-  await ev(sp, `chrome.storage.local.get('settings').then(s=>chrome.storage.local.set({settings:{...(s.settings||{}),engine:'ai',txSecretId:'',txSecretKey:''}}))`);
+  await ev(sp, `chrome.storage.local.get('settings').then(s=>chrome.storage.local.set({settings:{...(s.settings||{}),engine:'ai'}}))`);
   await ev(sp, 'document.getElementById("engine").value="ai"; 1');
 
   // 6) 整页翻译

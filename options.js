@@ -2,7 +2,7 @@
 
 const $ = (id) => document.getElementById(id);
 const FIELDS = ['engine', 'targetLang', 'sourceLang', 'aiBaseUrl', 'aiModel', 'aiKey', 'aiPrompt',
-  'txSecretId', 'txSecretKey', 'txRegion', 'txProjectId'];
+];
 
 async function load() {
   const { settings = {} } = await chrome.storage.local.get('settings');

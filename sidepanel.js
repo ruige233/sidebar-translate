@@ -170,6 +170,23 @@ async function main() {
     chrome.tts.stop();
     chrome.tts.speak(lastResult.slice(0, 3000), { lang: $('to').value, rate: 1.0 });
   };
+  $('btn-gweb-win').addEventListener('click', async () => {
+    // Google 页面带 x-frame-options: SAMEORIGIN，塞不进侧栏，只能在独立窗口里开
+    const text = ($('src').value || '').trim();
+    const q = new URLSearchParams({
+      sl: $('from').value || 'auto',
+      tl: $('to').value || 'zh-CN',
+      op: 'translate',
+    });
+    if (text) q.set('text', text);
+    const w = 560, h = 860;
+    const screenW = (globalThis.screen && screen.width) || 1440;
+    const left = Math.max(0, screenW - w - 40);
+    chrome.windows.create({
+      url: 'https://translate.google.com/?' + q.toString(),
+      type: 'popup', width: w, height: h, left, top: 60, focused: true,
+    });
+  });
   $('btn-opt').onclick = () => chrome.runtime.openOptionsPage();
   $('btn-clear-hist').onclick = async () => { await chrome.storage.local.set({ history: [] }); loadHistory(); };
 
