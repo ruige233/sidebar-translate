@@ -42,8 +42,9 @@
         <label for="engine">默认引擎</label>
         <select id="engine">
           <option value="ai">AI（自定义 OpenAI 兼容接口）</option>
-          <option value="google">Google（translate.googleapis.com/gtx）</option>
+          <option value="google">Google（translate.googleapis.com，client=at→gtx）</option>
           <option value="bing">Bing（网页版翻译）</option>
+          <option value="gweb">Google 网页版通道（裸接口被限流时用，较慢）</option>
         </select>
       </div>
       <div>
