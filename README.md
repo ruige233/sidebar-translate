@@ -1,10 +1,12 @@
-# sidebar-translate — 免费侧栏翻译（Chrome MV3 扩展）
+# chrome-sidebar-translate — Chrome 侧栏翻译（Chrome MV3 扩展）
+
+目录、GitHub 仓库与扩展显示名统一为 `chrome-sidebar-translate` /「Chrome 侧栏翻译」（原名 `sidebar-translate`，旧地址会 302 重定向）。
 
 替代 Zent Translate（Google Translate in Sidepanel，`lopnbnfpjmgpbppclhclehhgafnifija`）的自建版本。
 **不依赖任何付费服务**：默认引擎走任意 OpenAI 兼容网关（模型从接口自动获取），备用引擎走 Google / Bing 免费端点，
 Google 裸接口被限流时还有一个「网页版通道」引擎（走 translate.google.com 自己的 RPC，实测不受那套 429 影响）。
 
-当前版本 **v1.3.2**（2026-11-29）：侧栏没开时，右键菜单会真的把侧栏弹出来（打不开就退成一个独立的窄窗口，功能一致）。v1.3.1：侧栏已打开时，右键菜单 / 划词气泡送来的文本立即刷新并自动翻译（不必再关掉重开侧栏）。v1.3.0：去掉腾讯云引擎、修 AI 引擎被网关丢 system 的问题、新增 Google 网页版通道。
+当前版本 **v1.3.3**（2026-12-05）：改名为「Chrome 侧栏翻译 · Chrome Sidebar Translate」（功能未变，扩展 ID 不变，设置与历史保留）。v1.3.2：侧栏没开时，右键菜单会真的把侧栏弹出来（打不开就退成一个独立的窄窗口，功能一致）。v1.3.1：侧栏已打开时，右键菜单 / 划词气泡送来的文本立即刷新并自动翻译（不必再关掉重开侧栏）。v1.3.0：去掉腾讯云引擎、修 AI 引擎被网关丢 system 的问题、新增 Google 网页版通道。
 
 | 侧栏 | 设置页 |
 |---|---|
@@ -37,7 +39,7 @@ Google 裸接口被限流时还有一个「网页版通道」引擎（走 transl
 > Chrome 137+ 已移除 `--load-extension` 命令行开关，只能走上面的 UI。
 > 自动化测试可用 CDP：`--remote-debugging-pipe --enable-unsafe-extension-debugging` + `Extensions.loadUnpacked`（见 `scripts/selftest.mjs`）。
 
-从 GitHub 安装：`git clone https://github.com/ruige233/sidebar-translate.git`，然后按上面 3 步选 clone 下来的目录。
+从 GitHub 安装：`git clone https://github.com/ruige233/chrome-sidebar-translate.git`，然后按上面 3 步选 clone 下来的目录。
 
 扩展 ID 由 `manifest.json` 里的 `key` 固定为 `bbjgblfdalclnigfdkcngapbnnmaikdd`，重装不会变，`chrome.storage.local` 里的设置与历史可保留。
 
@@ -84,7 +86,7 @@ Google 裸接口被限流时还有一个「网页版通道」引擎（走 transl
 - **外部入口会实时刷新侧栏**：侧栏开着时，右键「翻译选中内容」或点划词气泡，侧栏原文立刻被替换并自动翻译；两条通道（推送消息 + storage 变更）互为兜底，重复送达只译一次。
 
 - **模型列表**：从 `{BaseURL}/models` 自动获取并下拉选择，不手打
-- **侧栏翻译**：原文/译文双栏，流式输出（AI 引擎），可复制、可朗读（`chrome.tts`）
+- **Chrome 侧栏翻译**：原文/译文双栏，流式输出（AI 引擎），可复制、可朗读（`chrome.tts`）
 - **划词气泡**：选中文字后悬浮「译」，译文在 shadow DOM 里流式刷新
 - **整页翻译**：按块级元素替换文本（跳过 `pre/code/script/style/kbd/svg`），译文可一键**还原原文**
 - **历史记录**：本地保存最近 120 条，点条目回填
@@ -187,7 +189,7 @@ Google 网页版通道、网页版引擎标注、↗G 按钮、模型列表从�
 ## 文件
 
 ```
-sidebar-translate/
+chrome-sidebar-translate/
 ├── manifest.json          MV3，固定 key（扩展 ID 稳定）
 ├── background.js          service worker：引擎调度 / 缓存 / 历史 / 上下文菜单
 ├── content.js             划词气泡 + 整页翻译/还原（shadow DOM）

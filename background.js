@@ -31,7 +31,7 @@ chrome.runtime.onInstalled.addListener(async () => {
   await chrome.storage.local.set({ settings: s });
   chrome.contextMenus.create({
     id: 'tx-selection',
-    title: '翻译选中内容（侧栏翻译）',
+    title: '翻译选中内容（Chrome 侧栏翻译）',
     contexts: ['selection'],
   });
 });

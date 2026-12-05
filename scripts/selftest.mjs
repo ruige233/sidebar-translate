@@ -94,7 +94,7 @@ try {
   // 2) sidepanel 页面
   const { sessionId: sp } = await openTarget(`chrome-extension://${EXT_ID}/sidepanel.html`);
   await new Promise((r) => setTimeout(r, 1200));
-  check((await ev(sp, 'document.title')).includes('侧栏翻译'), 'sidepanel 正常加载');
+  check((await ev(sp, 'document.title')).includes('Chrome 侧栏翻译'), 'sidepanel 正常加载');
   check((await ev(sp, 'document.getElementById("to").options.length')) > 5, '语言下拉已填充');
   console.log('      settings:', await ev(sp, 'chrome.storage.local.get("settings").then(s=>JSON.stringify(s.settings||{}))'));
 

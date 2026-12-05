@@ -1,6 +1,6 @@
 /* AI 引擎自检（Node 端，直接跑 background.js 里真实的请求/重试逻辑）
  *
- *   node tools/sidebar-translate/scripts/ai_check.mjs
+ *   node chrome-sidebar-translate/scripts/ai_check.mjs
  *   AI_BASE=http://127.0.0.1:20007/v1 AI_MODEL=claude-haiku-5.5 node .../ai_check.mjs
  *
  * 为什么要有这个脚本：某些本机网关/中转会把 messages 里的 system 消息丢掉（或忽略指令），

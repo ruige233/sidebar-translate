@@ -42,9 +42,9 @@ header {
   background: var(--bg);
   z-index: 2;
 }
-.brand { font-weight: 600; display: flex; gap: 6px; align-items: center; }
-.brand span { font-weight: 500; color: var(--muted); }
-.tools { display: flex; gap: 4px; }
+.brand { font-weight: 600; display: flex; gap: 6px; align-items: center; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; }
+.brand span { font-weight: 500; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.tools { display: flex; gap: 4px; flex: 0 0 auto; }
 button {
   font: inherit;
   color: inherit;

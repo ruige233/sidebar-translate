@@ -79,7 +79,7 @@
       </style>
       <div class="pill" hidden>译</div>
       <div class="card" hidden>
-        <div class="head"><span class="tag">侧栏翻译</span><span class="close" style="cursor:pointer">✕</span></div>
+        <div class="head"><span class="tag">Chrome 侧栏翻译</span><span class="close" style="cursor:pointer">✕</span></div>
         <div class="dst"></div>
         <div class="foot">
           <button class="copy">复制</button>
